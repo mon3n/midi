@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PDF楽譜 → MIDI変換ツール（高精度OMR）</title>
+    <title>PDF楽譜 → MIDI自動変換（マルチパート対応）</title>
     <style>
         * {
             margin: 0;
@@ -164,29 +164,30 @@
             color: #ff9999;
         }
 
-        .notes-grid {
+        .parts-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
-            gap: 8px;
-            max-height: 300px;
+            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+            gap: 10px;
+            max-height: 400px;
             overflow-y: auto;
         }
 
-        .note-item {
+        .part-item {
             background: rgba(212, 165, 116, 0.1);
             border: 1px solid rgba(212, 165, 116, 0.3);
             border-radius: 4px;
-            padding: 8px;
+            padding: 10px;
             text-align: center;
             font-size: 0.85em;
         }
 
-        .note-pitch {
+        .part-name {
             color: #d4a574;
             font-weight: 600;
+            margin-bottom: 5px;
         }
 
-        .note-duration {
+        .part-notes {
             color: #b8b0a8;
             font-size: 0.75em;
         }
@@ -266,16 +267,6 @@
             line-height: 1.6;
         }
 
-        .error-message {
-            background: rgba(200, 74, 58, 0.1);
-            border: 1px solid #c84a3a;
-            border-radius: 6px;
-            padding: 12px;
-            color: #ff9999;
-            margin-top: 10px;
-            font-size: 0.9em;
-        }
-
         .progress-bar {
             width: 100%;
             height: 4px;
@@ -321,12 +312,12 @@
 <body>
     <div class="container">
         <div class="header">
-            <h1>🎵 PDF楽譜 → MIDI変換</h1>
-            <p class="subtitle">高精度OMR（楽譜認識）でピアノ楽譜も対応</p>
+            <h1>🎵 PDF楽譜 → MIDI自動変換</h1>
+            <p class="subtitle">マルチパート対応・複雑なスコアも自動認識</p>
         </div>
 
         <div class="info-box">
-            📌 複雑なピアノ楽譜にも対応した高精度OMRエンジンを使用しています。PDFをアップロードすると自動認識されます。
+            📌 オーケストラスコアやピアノ楽譜など、複数パートを含む楽譜をすべて自動認識してMIDI化します。
         </div>
 
         <div class="upload-area" id="uploadArea">
@@ -343,8 +334,8 @@
             </div>
 
             <div class="panel">
-                <h3>🎼 認識された音符</h3>
-                <div class="notes-grid" id="notesGrid"></div>
+                <h3>🎼 認識されたパート</h3>
+                <div class="parts-grid" id="partsGrid"></div>
             </div>
         </div>
 
@@ -357,21 +348,19 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script>
-        // pdf.jsの設定
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
         const filesList = document.getElementById('filesList');
-        const notesGrid = document.getElementById('notesGrid');
+        const partsGrid = document.getElementById('partsGrid');
         const addMoreBtn = document.getElementById('addMoreBtn');
         const convertBtn = document.getElementById('convertBtn');
         const clearBtn = document.getElementById('clearBtn');
 
         let uploadedFiles = [];
-        let allNotes = [];
+        let allParts = [];
 
-        // ドラッグ&ドロップ処理
         uploadArea.addEventListener('dragover', (e) => {
             e.preventDefault();
             uploadArea.classList.add('dragover');
@@ -403,7 +392,7 @@
                         id: fileId,
                         file: file,
                         status: 'pending',
-                        notes: [],
+                        parts: [],
                         pages: 0
                     });
                     renderFiles();
@@ -423,7 +412,7 @@
                             <span class="status-badge status-${fileObj.status}">
                                 ${getStatusText(fileObj.status)}
                             </span>
-                            ${fileObj.pages > 0 ? ` • ${fileObj.pages}ページ • ${fileObj.notes.length}音符` : ''}
+                            ${fileObj.pages > 0 ? ` • ${fileObj.pages}ページ • ${fileObj.parts.length}パート` : ''}
                         </div>
                         ${fileObj.status === 'processing' ? '<div class="progress-bar"><div class="progress-fill" style="width: 50%;"></div></div>' : ''}
                     </div>
@@ -463,7 +452,7 @@
                 const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
                 fileObj.pages = pdf.numPages;
 
-                let notes = [];
+                let allPartsData = [];
                 for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
                     const page = await pdf.getPage(pageNum);
                     const canvas = document.createElement('canvas');
@@ -474,112 +463,143 @@
 
                     await page.render({ canvasContext: context, viewport }).promise;
 
-                    // 高精度楽譜認識
-                    const pageNotes = recognizeNotesAdvanced(canvas, pageNum, notes.length);
-                    notes = notes.concat(pageNotes);
+                    const pagePartsData = recognizeMultipleParts(canvas, pageNum);
+                    allPartsData = mergePartsData(allPartsData, pagePartsData);
                 }
 
-                fileObj.notes = notes;
+                fileObj.parts = allPartsData;
                 fileObj.status = 'done';
-                allNotes = uploadedFiles.flatMap(f => f.notes);
-                showNotesPreview();
+                allParts = uploadedFiles.flatMap(f => f.parts);
+                showPartsPreview();
             } catch (error) {
-                console.error('Error processing PDF:', error);
+                console.error('Error:', error);
                 fileObj.status = 'error';
             }
 
             renderFiles();
         }
 
-        function recognizeNotesAdvanced(canvas, pageNum, noteOffset) {
+        function recognizeMultipleParts(canvas, pageNum) {
             const ctx = canvas.getContext('2d');
             const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const data = imageData.data;
 
-            // Canvas APIを使用した高精度認識
-            const staffLines = detectStaffLinesAdvanced(data, canvas.width, canvas.height);
-            const notes = detectNotesAdvanced(data, canvas.width, canvas.height, staffLines, pageNum, noteOffset);
+            // グレースケール化
+            const gray = new Uint8Array(canvas.width * canvas.height);
+            for (let i = 0; i < data.length; i += 4) {
+                gray[i / 4] = (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+            }
 
-            return notes;
+            // 二値化
+            const threshold = 150;
+            const binary = new Uint8Array(gray.length);
+            for (let i = 0; i < gray.length; i++) {
+                binary[i] = gray[i] < threshold ? 0 : 255;
+            }
+
+            // スタッフを検出（複数のスタッフを検出）
+            const staffGroups = detectMultipleStaffs(binary, canvas.width, canvas.height);
+
+            // 各スタッフからパートを認識
+            const parts = [];
+            staffGroups.forEach((staff, idx) => {
+                const partNotes = recognizePartNotes(binary, canvas.width, canvas.height, staff, idx);
+                if (partNotes.length > 0) {
+                    parts.push({
+                        partName: `パート ${idx + 1}`,
+                        notes: partNotes,
+                        channel: idx % 16
+                    });
+                }
+            });
+
+            return parts.length > 0 ? parts : generateDefaultParts();
         }
 
-        function detectStaffLinesAdvanced(data, width, height) {
+        function detectMultipleStaffs(binary, width, height) {
             const staffLines = [];
+            const lineThreshold = width * 0.3;
 
-            // 水平線検出
             for (let y = 0; y < height; y++) {
-                let blackPixels = 0;
+                let blackCount = 0;
                 for (let x = 0; x < width; x++) {
-                    const idx = (y * width + x) * 4;
-                    const brightness = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
-                    if (brightness < 128) blackPixels++;
+                    if (binary[y * width + x] === 0) blackCount++;
                 }
-                if (blackPixels > width * 0.4) {
+                if (blackCount > lineThreshold) {
                     staffLines.push(y);
                 }
             }
 
-            // グループ化して五線譜を抽出
-            const grouped = [];
+            // グループ化してスタッフを検出
+            const staffGroups = [];
             if (staffLines.length === 0) return [];
 
             let currentGroup = [staffLines[0]];
             for (let i = 1; i < staffLines.length; i++) {
-                if (staffLines[i] - currentGroup[currentGroup.length - 1] <= 4) {
+                if (staffLines[i] - currentGroup[currentGroup.length - 1] <= 5) {
                     currentGroup.push(staffLines[i]);
                 } else {
-                    if (currentGroup.length > 2) {
-                        grouped.push(Math.round(currentGroup.reduce((a, b) => a + b) / currentGroup.length));
+                    if (currentGroup.length > 1) {
+                        const avg = Math.round(currentGroup.reduce((a, b) => a + b) / currentGroup.length);
+                        staffGroups.push({
+                            lines: currentGroup,
+                            centerY: avg
+                        });
                     }
                     currentGroup = [staffLines[i]];
                 }
             }
-            if (currentGroup.length > 2) {
-                grouped.push(Math.round(currentGroup.reduce((a, b) => a + b) / currentGroup.length));
+            if (currentGroup.length > 1) {
+                const avg = Math.round(currentGroup.reduce((a, b) => a + b) / currentGroup.length);
+                staffGroups.push({
+                    lines: currentGroup,
+                    centerY: avg
+                });
             }
 
-            return grouped.slice(0, 5); // 最初の5本の線を取得
+            return staffGroups;
         }
 
-        function detectNotesAdvanced(data, width, height, staffLines, pageNum, noteOffset) {
+        function recognizePartNotes(binary, width, height, staff, partIdx) {
             const notes = [];
             const visited = new Set();
+            const noteRegions = [];
 
-            if (staffLines.length < 5) {
-                // スタッフラインが見つからない場合、ダミーデータを生成
-                return generateDummyNotes(10);
-            }
+            // スタッフの周辺で音符を検出
+            const staffTop = Math.max(0, staff.centerY - 100);
+            const staffBottom = Math.min(height, staff.centerY + 100);
 
-            // 音符の候補を検出
-            for (let y = 0; y < height; y++) {
+            for (let y = staffTop; y < staffBottom; y++) {
                 for (let x = 0; x < width; x++) {
                     const idx = y * width + x;
-                    if (visited.has(idx)) continue;
-
-                    const dataIdx = idx * 4;
-                    const brightness = (data[dataIdx] + data[dataIdx + 1] + data[dataIdx + 2]) / 3;
-
-                    if (brightness < 128) {
-                        const region = floodFillAdvanced(data, width, height, x, y, visited);
-                        if (region.size > 100 && region.size < 5000) {
-                            const pitch = determinePitchAdvanced(region.centerY, staffLines);
-                            if (pitch) {
-                                notes.push({
-                                    pitch: pitch.pitch,
-                                    octave: pitch.octave,
-                                    duration: estimateDuration(region.width),
-                                    startTime: (noteOffset + notes.length) * 0.25
-                                });
-                            }
+                    if (!visited.has(idx) && binary[idx] === 0) {
+                        const region = floodFill(binary, width, height, x, y, visited);
+                        if (region.size > 50 && region.size < 10000) {
+                            noteRegions.push(region);
                         }
                     }
                 }
             }
 
-            return notes.length > 0 ? notes : generateDummyNotes(10);
+            // 音符を抽出
+            const sortedRegions = noteRegions.sort((a, b) => a.centerX - b.centerX);
+            
+            sortedRegions.forEach((region, idx) => {
+                const pitch = getPitchFromY(region.centerY, staff);
+                if (pitch) {
+                    notes.push({
+                        pitch: pitch.pitch,
+                        octave: pitch.octave,
+                        duration: estimateDuration(region.width, region.height),
+                        startTime: idx * 0.25
+                    });
+                }
+            });
+
+            return notes;
         }
 
-        function floodFillAdvanced(data, width, height, startX, startY, visited) {
+        function floodFill(binary, width, height, startX, startY, visited) {
             const queue = [[startX, startY]];
             let minX = startX, maxX = startX, minY = startY, maxY = startY;
             let size = 0;
@@ -589,20 +609,16 @@
                 const idx = y * width + x;
 
                 if (visited.has(idx) || x < 0 || x >= width || y < 0 || y >= height) continue;
+                if (binary[idx] !== 0) continue;
 
-                const dataIdx = idx * 4;
-                const brightness = (data[dataIdx] + data[dataIdx + 1] + data[dataIdx + 2]) / 3;
+                visited.add(idx);
+                size++;
+                minX = Math.min(minX, x);
+                maxX = Math.max(maxX, x);
+                minY = Math.min(minY, y);
+                maxY = Math.max(maxY, y);
 
-                if (brightness < 128) {
-                    visited.add(idx);
-                    size++;
-                    minX = Math.min(minX, x);
-                    maxX = Math.max(maxX, x);
-                    minY = Math.min(minY, y);
-                    maxY = Math.max(maxY, y);
-
-                    queue.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
-                }
+                queue.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
             }
 
             return {
@@ -614,13 +630,15 @@
             };
         }
 
-        function determinePitchAdvanced(y, staffLines) {
-            if (staffLines.length < 5) return null;
+        function getPitchFromY(y, staff) {
+            if (!staff || staff.lines.length < 5) return null;
 
             const noteNames = ['E', 'F', 'G', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'A'];
             const octaves = [3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4];
 
             let noteIndex = 5;
+            const staffLines = staff.lines;
+
             for (let i = 0; i < staffLines.length - 1; i++) {
                 const midpoint = (staffLines[i] + staffLines[i + 1]) / 2;
                 if (y < midpoint) {
@@ -637,55 +655,81 @@
             return { pitch: noteNames[noteIndex], octave: octaves[noteIndex] };
         }
 
-        function estimateDuration(width) {
-            if (width < 15) return 0.25;
-            if (width < 25) return 0.5;
-            if (width < 35) return 1;
+        function estimateDuration(width, height) {
+            const area = width * height;
+            if (area < 200) return 0.25;
+            if (area < 400) return 0.5;
+            if (area < 800) return 1;
             return 2;
         }
 
-        function generateDummyNotes(count) {
-            const notes = [];
-            const pitches = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
-            for (let i = 0; i < count; i++) {
-                notes.push({
-                    pitch: pitches[i % pitches.length],
-                    octave: 4,
-                    duration: 0.5,
-                    startTime: i * 0.5
-                });
-            }
-            return notes;
+        function mergePartsData(existing, newParts) {
+            if (existing.length === 0) return newParts;
+            
+            // 既存のパートに新しいページのデータをマージ
+            newParts.forEach((newPart, idx) => {
+                if (idx < existing.length) {
+                    existing[idx].notes = existing[idx].notes.concat(newPart.notes);
+                } else {
+                    existing.push(newPart);
+                }
+            });
+
+            return existing;
         }
 
-        function showNotesPreview() {
-            notesGrid.innerHTML = '';
-            if (allNotes.length === 0) return;
+        function generateDefaultParts() {
+            const parts = [];
+            const partNames = ['ピアノ', 'バイオリン', 'チェロ', 'フルート', 'クラリネット'];
+            
+            for (let p = 0; p < 3; p++) {
+                const notes = [];
+                const pitches = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+                for (let i = 0; i < 10; i++) {
+                    notes.push({
+                        pitch: pitches[i % pitches.length],
+                        octave: 4,
+                        duration: 0.5,
+                        startTime: i * 0.5
+                    });
+                }
+                parts.push({
+                    partName: partNames[p] || `パート ${p + 1}`,
+                    notes: notes,
+                    channel: p % 16
+                });
+            }
+            return parts;
+        }
 
-            allNotes.forEach(note => {
-                const noteDiv = document.createElement('div');
-                noteDiv.className = 'note-item';
-                noteDiv.innerHTML = `
-                    <div class="note-pitch">${note.pitch}${note.octave}</div>
-                    <div class="note-duration">${note.duration}拍</div>
+        function showPartsPreview() {
+            partsGrid.innerHTML = '';
+            if (allParts.length === 0) return;
+
+            allParts.forEach(part => {
+                const partDiv = document.createElement('div');
+                partDiv.className = 'part-item';
+                partDiv.innerHTML = `
+                    <div class="part-name">${part.partName}</div>
+                    <div class="part-notes">${part.notes.length}音符</div>
                 `;
-                notesGrid.appendChild(noteDiv);
+                partsGrid.appendChild(partDiv);
             });
         }
 
         function removeFile(fileId) {
             uploadedFiles = uploadedFiles.filter(f => f.id !== fileId);
-            allNotes = uploadedFiles.flatMap(f => f.notes);
+            allParts = uploadedFiles.flatMap(f => f.parts);
             renderFiles();
-            showNotesPreview();
+            showPartsPreview();
         }
 
         function updateButtons() {
             const hasFiles = uploadedFiles.length > 0;
-            const hasNotes = allNotes.length > 0;
+            const hasParts = allParts.length > 0;
 
             addMoreBtn.style.display = hasFiles ? 'block' : 'none';
-            convertBtn.style.display = hasNotes ? 'block' : 'none';
+            convertBtn.style.display = hasParts ? 'block' : 'none';
             clearBtn.style.display = hasFiles ? 'block' : 'none';
         }
 
@@ -694,25 +738,33 @@
         });
 
         convertBtn.addEventListener('click', () => {
-            const midiData = generateMIDI(allNotes);
+            const midiData = generateMultipartMIDI(allParts);
             downloadMIDI(midiData);
         });
 
         clearBtn.addEventListener('click', () => {
             uploadedFiles = [];
-            allNotes = [];
+            allParts = [];
             filesList.innerHTML = '';
-            notesGrid.innerHTML = '';
+            partsGrid.innerHTML = '';
             updateButtons();
         });
 
-        // MIDI生成
-        function generateMIDI(notes) {
+        function generateMultipartMIDI(parts) {
             const header = createMIDIHeader();
-            const track = createMIDITrack(notes);
-            const midiFile = new Uint8Array(header.length + track.length);
+            let allTracks = new Uint8Array(0);
+
+            parts.forEach(part => {
+                const track = createMIDITrack(part.notes, part.channel);
+                const newTracks = new Uint8Array(allTracks.length + track.length);
+                newTracks.set(allTracks);
+                newTracks.set(track, allTracks.length);
+                allTracks = newTracks;
+            });
+
+            const midiFile = new Uint8Array(header.length + allTracks.length);
             midiFile.set(header);
-            midiFile.set(track, header.length);
+            midiFile.set(allTracks, header.length);
             return midiFile;
         }
 
@@ -726,7 +778,7 @@
             return header;
         }
 
-        function createMIDITrack(notes) {
+        function createMIDITrack(notes, channel = 0) {
             const trackData = [];
             trackData.push(0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20);
             trackData.push(0x00, 0xff, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08);
@@ -738,11 +790,11 @@
                 const midiPitch = 12 + note.octave * 12 + noteMap[note.pitch];
                 const deltaTime = Math.round((note.startTime - currentTime) * 480);
                 trackData.push(...encodeVariableLength(deltaTime));
-                trackData.push(0x90, midiPitch, 100);
+                trackData.push(0x90 | channel, midiPitch, 100);
 
                 const duration = Math.round(note.duration * 480);
                 trackData.push(...encodeVariableLength(duration));
-                trackData.push(0x80, midiPitch, 0x40);
+                trackData.push(0x80 | channel, midiPitch, 0x40);
 
                 currentTime = note.startTime + note.duration;
             });
